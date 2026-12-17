@@ -115,12 +115,13 @@ PowerShell: explicitly compare `IntPtr.Zero`; cross-process edits require
 coordinates to avoid caption offsets. DWM border-color getter previously
 returned `E_INVALIDARG` despite correct rendering; don't infer failure alone.
 
-## Build, future CI, artifacts
+## Build, CI, artifacts
 
-No `.github` CI/release pipeline currently exists; this is implementation
-guidance, not deployed automation. Use Windows x64, .NET 10/compatible newer SDK;
-pin a tested SDK in CI. AOT also needs Visual Studio Desktop development with
-C++ + Windows SDK; verify runner prerequisites, not end-user installations.
+`.github\workflows\publish.yml` publishes managed and AOT Actions artifacts on
+pushes to `main` and on manual dispatch. There is no release pipeline. Use
+Windows x64 and a tested .NET SDK pinned in CI. AOT also needs Visual Studio
+Desktop development with C++ + Windows SDK; verify runner prerequisites, not
+end-user installations.
 
 From root, choose the appropriate publish command; gate its exit code:
 
@@ -133,7 +134,7 @@ $p = Start-Process .\publish-compact\WindowsTimeWidget.exe `
 if ($p.ExitCode -ne 0) { throw 'World clock checks failed' }
 ```
 
-Future pipeline: checkout -> select tested Windows SDK/toolchain -> publish
+Pipeline: checkout -> select tested Windows SDK/toolchain -> publish
 managed/AOT separately -> test each EXE (nonzero exits fail jobs) -> verify
 nonempty output, record bytes/SHA-256 (`Get-FileHash`), review trimming/AOT
 warnings -> upload distinctly named managed/native artifacts. Missing AOT

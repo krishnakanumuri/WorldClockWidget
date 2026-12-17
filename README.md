@@ -112,3 +112,36 @@ Checks cover 12/24-hour formatting, invalid settings, complete Windows time zone
 enumeration, half/quarter-hour offsets, DST transitions, date rollover, font-size
 validation, legacy-settings compatibility, all five themes, and layout/settings serialization.
 They do not modify saved settings.
+
+## GitHub Actions artifacts and releases
+
+Every push to `main` (including a merged pull request) runs the publish workflow;
+it can also be started manually from the Actions tab. Separate Windows x64
+managed and Native AOT jobs publish and run the executable's self-test before
+uploading an Actions artifact. An AOT job fails if its required toolchain is
+unavailable; it never substitutes the managed executable. Inspect the publish
+logs for trimming or AOT warnings. Download the artifacts from the workflow run
+in **Actions**. Each contains the executable, this README, and `build-info.txt`
+with its revision, SDK, byte size, and SHA-256. Artifact names include the run
+number and attempt, which identify a build but are not product versions.
+Actions artifacts are subject to repository retention settings and are not
+GitHub Releases.
+
+For versioned releases, a possible low-maintenance approach is to adopt
+semantic version tags such as `v1.2.3`, then add a separate tag-triggered release
+workflow that builds and tests both variants and attaches distinctly named
+assets to that tag's GitHub Release. Decide the initial version and version
+bump policy first; a `main` run number is not a semantic version. GitHub's
+[generated release notes](https://docs.github.com/repositories/releasing-projects-on-github/automatically-generated-release-notes)
+summarize merged pull requests and contributors between tags; use meaningful PR
+titles or squash-merge commit messages, and optionally categorize PRs by label.
+If notes must be generated from individual commit messages instead, adopt a
+convention such as Conventional Commits and a changelog generator. For less
+manual work, a release automation such as Release Please can propose version
+bumps and generate a changelog in a release PR; merging it creates the tag and
+release. A future release job could then build, test, and attach the assets
+within that automation. Events created by the default `GITHUB_TOKEN` do not
+normally trigger another workflow, so do not rely on a separate tag-triggered
+workflow firing for those tags. Release creation requires appropriate write
+permissions. Neither version tagging nor release creation is automated by
+this workflow.

@@ -1,0 +1,79 @@
+name: Publish artifacts
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.variant }}
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: managed
+            publish_aot: false
+          - variant: aot
+            publish_aot: true
+    env:
+      SDK_VERSION: 10.0.405
+      VARIANT: ${{ matrix.variant }}
+      PUBLISH_AOT: ${{ matrix.publish_aot }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.405
+
+      - name: Check Native AOT prerequisites
+        if: matrix.publish_aot
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw 'Visual Studio Installer is required for Native AOT.' }
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Native AOT requires the Visual Studio C++ x64 toolchain and a Windows SDK.' }
+
+      - name: Publish and test
+        shell: pwsh
+        run: |
+          $sdkDir = Join-Path $env:RUNNER_TEMP 'widget-sdk'
+          New-Item -ItemType Directory -Path $sdkDir -Force | Out-Null
+          '{"sdk":{"version":"' + $env:SDK_VERSION + '","rollForward":"disable"}}' |
+            Set-Content -Path (Join-Path $sdkDir 'global.json') -Encoding utf8
+          Set-Location $sdkDir
+          $sdk = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $sdk -ne $env:SDK_VERSION) { throw "Expected .NET SDK $env:SDK_VERSION; got $sdk." }
+          $output = Join-Path $env:RUNNER_TEMP 'widget-publish'
+          dotnet publish (Join-Path $env:GITHUB_WORKSPACE 'WindowsTimeWidget.csproj') -c Release "-p:PublishAot=$env:PUBLISH_AOT" -o $output
+          if ($LASTEXITCODE -ne 0) { throw "Publish failed for $env:VARIANT." }
+          $exe = Get-Item (Join-Path $output 'WindowsTimeWidget.exe')
+          if ($exe.Length -eq 0) { throw 'Published executable is empty.' }
+          $process = Start-Process $exe.FullName -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow
+          if ($process.ExitCode -ne 0) { throw "Self-test failed with exit code $($process.ExitCode)." }
+          $artifact = Join-Path $env:RUNNER_TEMP 'widget-artifact'
+          New-Item -ItemType Directory -Path $artifact -Force | Out-Null
+          Copy-Item $exe.FullName, (Join-Path $env:GITHUB_WORKSPACE 'README.md') -Destination $artifact
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          @(
+            "Variant: $env:VARIANT"
+            "Revision: $env:GITHUB_SHA"
+            "Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            "Run attempt: $env:GITHUB_RUN_ATTEMPT"
+            "SDK: $sdk"
+            "Executable bytes: $($exe.Length)"
+            "Executable SHA-256: $hash"
+          ) | Set-Content -Path (Join-Path $artifact 'build-info.txt') -Encoding utf8
+          Get-Content (Join-Path $artifact 'build-info.txt')
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: WindowsTimeWidget-win-x64-${{ matrix.variant }}-run-${{ github.run_number }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}\widget-artifact\
+          if-no-files-found: error
