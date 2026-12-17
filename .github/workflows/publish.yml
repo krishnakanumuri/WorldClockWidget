@@ -74,6 +74,146 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: WindowsTimeWidget-win-x64-${{ matrix.variant }}-run-${{ github.run_number }}-attempt-${{ github.run_attempt }}
+          name: WindowsTimeWidget-win-x64-${{ matrix.variant }}-run-${{ github.run_number }}
           path: ${{ runner.temp }}\widget-artifact\
           if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish GitHub release
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-release-main
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Check release version
+        id: version
+        shell: pwsh
+        run: |
+          $text = (Get-Content VERSION -Raw).Trim()
+          [version] $version = $null
+          if ($text -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
+              -not [version]::TryParse($text, [ref] $version)) {
+            throw 'VERSION must contain a supported stable major.minor.patch version.'
+          }
+          $tag = "v$text"
+          git fetch --tags origin
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch version tags.' }
+          $tags = @(git tag --list 'v*')
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list version tags.' }
+          foreach ($existing in $tags) {
+            if ($existing -cmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+              [version] $existingVersion = $null
+              if (-not [version]::TryParse($existing.Substring(1), [ref] $existingVersion)) {
+                throw "Unsupported version tag: $existing"
+              }
+              if ($existingVersion -gt $version) {
+                Write-Host "Skipping ${tag}: a newer version tag ($existing) exists."
+                "publish=false" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+            }
+          }
+          $draftState = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \`"$tag\`") | [.draft, .target_commitish] | @tsv")
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases.' }
+          if ($draftState.Count -gt 1) { throw "Multiple releases found for $tag." }
+          if ($draftState.Count -eq 1 -and $draftState[0].StartsWith("false`t")) {
+            Write-Host "Skipping ${tag}: the release is already published."
+            "publish=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $hasTag = $tags -ccontains $tag
+          if ($hasTag) {
+            $tagCommit = git rev-list -n 1 "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+              throw "$tag already points to another commit; refusing to publish."
+            }
+          }
+          if ($draftState.Count -eq 1 -and
+              (-not $draftState[0].StartsWith("true`t") -or
+               (-not $hasTag -and $draftState[0] -cne "true`t$env:GITHUB_SHA"))) {
+            throw "Draft release $tag does not match the built commit."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "publish=true" >> $env:GITHUB_OUTPUT
+
+      - name: Download managed artifact
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: WindowsTimeWidget-win-x64-managed-run-${{ github.run_number }}
+          path: ${{ runner.temp }}\release\managed
+
+      - name: Download AOT artifact
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: WindowsTimeWidget-win-x64-aot-run-${{ github.run_number }}
+          path: ${{ runner.temp }}\release\aot
+
+      - name: Create and publish release
+        if: steps.version.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $assets = @()
+          foreach ($variant in @('managed', 'aot')) {
+            $directory = Join-Path $env:RUNNER_TEMP "release\$variant"
+            $exe = Get-Item (Join-Path $directory 'WindowsTimeWidget.exe')
+            $info = Get-Content (Join-Path $directory 'build-info.txt') -Raw
+            $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+            if ($exe.Length -eq 0 -or $info -notmatch "(?m)^Variant: $variant\r?$" -or
+                $info -notmatch "(?m)^Revision: $env:GITHUB_SHA\r?$" -or
+                $info -notmatch "(?m)^Executable bytes: $($exe.Length)\r?$" -or
+                $info -notmatch "(?m)^Executable SHA-256: $hash\r?$") {
+              throw "Invalid $variant artifact or provenance."
+            }
+            $destination = Join-Path $env:RUNNER_TEMP "WindowsTimeWidget-win-x64-$variant-$tag.exe"
+            Copy-Item $exe.FullName $destination
+            $assets += $destination
+            $infoDestination = Join-Path $env:RUNNER_TEMP "WindowsTimeWidget-win-x64-$variant-$tag-build-info.txt"
+            Copy-Item (Join-Path $directory 'build-info.txt') $infoDestination
+            $assets += $infoDestination
+          }
+          $draftState = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \`"$tag\`") | [.draft, .target_commitish] | @tsv")
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases.' }
+          if ($draftState.Count -gt 1 -or
+              ($draftState.Count -eq 1 -and -not $draftState[0].StartsWith("true`t"))) {
+            throw "Release $tag is not a matching draft; refusing to modify it."
+          }
+          $remoteTag = git ls-remote --exit-code origin "refs/tags/$tag"
+          if ($LASTEXITCODE -eq 2) {
+            if ($draftState.Count -eq 1 -and $draftState[0] -cne "true`t$env:GITHUB_SHA") {
+              throw "Draft release $tag targets another commit; refusing to create its tag."
+            }
+            gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA" --silent
+            if ($LASTEXITCODE -ne 0) { throw "Could not create tag $tag." }
+          } elseif ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect tag $tag."
+          }
+          git fetch origin "+refs/tags/${tag}:refs/tags/${tag}"
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch tag $tag." }
+          $tagCommit = git rev-list -n 1 "refs/tags/$tag"
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+            throw "$tag does not point to the built commit; refusing to publish."
+          }
+          if ($draftState.Count -eq 0) {
+            gh release create $tag --target $env:GITHUB_SHA --verify-tag --draft --generate-notes --title $tag
+            if ($LASTEXITCODE -ne 0) { throw "Could not create draft release $tag." }
+          }
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload all assets; $tag remains a draft." }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Could not publish release $tag." }

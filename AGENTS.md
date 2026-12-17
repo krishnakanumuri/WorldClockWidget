@@ -118,10 +118,11 @@ returned `E_INVALIDARG` despite correct rendering; don't infer failure alone.
 ## Build, CI, artifacts
 
 `.github\workflows\publish.yml` publishes managed and AOT Actions artifacts on
-pushes to `main` and on manual dispatch. There is no release pipeline. Use
-Windows x64 and a tested .NET SDK pinned in CI. AOT also needs Visual Studio
-Desktop development with C++ + Windows SDK; verify runner prerequisites, not
-end-user installations.
+pushes to `main` and on manual dispatch. After both builds pass, a new stable
+version in `VERSION` is published as a GitHub Release from `main`. Use Windows
+x64 and a tested .NET SDK pinned in CI. AOT also needs Visual Studio Desktop
+development with C++ + Windows SDK; verify runner prerequisites, not end-user
+installations.
 
 From root, choose the appropriate publish command; gate its exit code:
 

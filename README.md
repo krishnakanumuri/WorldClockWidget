@@ -123,25 +123,22 @@ unavailable; it never substitutes the managed executable. Inspect the publish
 logs for trimming or AOT warnings. Download the artifacts from the workflow run
 in **Actions**. Each contains the executable, this README, and `build-info.txt`
 with its revision, SDK, byte size, and SHA-256. Artifact names include the run
-number and attempt, which identify a build but are not product versions.
-Actions artifacts are subject to repository retention settings and are not
-GitHub Releases.
+number, which identifies a build but is not a product version. Actions artifacts
+are subject to repository retention settings.
 
-For versioned releases, a possible low-maintenance approach is to adopt
-semantic version tags such as `v1.2.3`, then add a separate tag-triggered release
-workflow that builds and tests both variants and attaches distinctly named
-assets to that tag's GitHub Release. Decide the initial version and version
-bump policy first; a `main` run number is not a semantic version. GitHub's
+To publish a release, increment the stable `major.minor.patch` value in
+`VERSION` and merge it to `main`. The initial version is `0.1.0`. After both
+builds and self-tests pass, the workflow creates the corresponding `v`-prefixed
+tag and GitHub Release, attaching separately named managed and Native AOT EXEs
+and their build information. Versions already released or older than an
+existing stable version tag are skipped. A manual workflow run on `main` can
+publish an unreleased version; rerun the original workflow to retry a failed
+release for the same commit. Runs on other branches never publish releases.
+Release creation requires Actions to have repository contents write permission.
+
+GitHub's
 [generated release notes](https://docs.github.com/repositories/releasing-projects-on-github/automatically-generated-release-notes)
 summarize merged pull requests and contributors between tags; use meaningful PR
 titles or squash-merge commit messages, and optionally categorize PRs by label.
 If notes must be generated from individual commit messages instead, adopt a
-convention such as Conventional Commits and a changelog generator. For less
-manual work, a release automation such as Release Please can propose version
-bumps and generate a changelog in a release PR; merging it creates the tag and
-release. A future release job could then build, test, and attach the assets
-within that automation. Events created by the default `GITHUB_TOKEN` do not
-normally trigger another workflow, so do not rely on a separate tag-triggered
-workflow firing for those tags. Release creation requires appropriate write
-permissions. Neither version tagging nor release creation is automated by
-this workflow.
+convention such as Conventional Commits and a changelog generator.
