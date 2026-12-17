@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Security;
+using Microsoft.Win32;
 using static WindowsTimeWidget.Native;
 
 namespace WindowsTimeWidget;
@@ -119,9 +121,26 @@ internal static unsafe class Program
     }
 
     private static bool fatalError, preserveUnreadableSettings;
-    private static bool IsSettingsError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException
+    private static bool IsSettingsError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException or InvalidOperationException
         or System.Text.Json.JsonException or FormatException or ArgumentException
         or TimeZoneNotFoundException or InvalidTimeZoneException;
+
+    private const string StartupValueName = "Windows Time Widget";
+    private const string StartupRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    private static void ApplyStartup(bool runAtStartup)
+    {
+        using RegistryKey key = Registry.CurrentUser.CreateSubKey(StartupRegistryPath, writable: true)
+            ?? throw new InvalidOperationException("Could not open the per-user startup registry key.");
+        if (runAtStartup)
+        {
+            string executable = Environment.ProcessPath
+                ?? throw new InvalidOperationException("Could not determine the widget executable path.");
+            key.SetValue(StartupValueName, $"\"{executable}\"", RegistryValueKind.String);
+        }
+        else
+            key.DeleteValue(StartupValueName, throwOnMissingValue: false);
+    }
 
     private static int S(double value) => (int)Math.Round(value * dpi / 96.0);
     private static int D(int value) => (int)Math.Round(value * settingsDpi / 96.0);
@@ -646,7 +665,7 @@ internal static unsafe class Program
         settingsDpi = (int)GetDpiForWindow(window);
         settingsFont = Font(14, 400, settingsDpi);
         const uint style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-        Rect size = new(0, 0, D(760), D(632));
+        Rect size = new(0, 0, D(760), D(656));
         AdjustWindowRectExForDpi(ref size, style, 0, 0x10000, (uint)settingsDpi);
         int width = size.Right - size.Left, height = size.Bottom - size.Top;
         settingsWindow = CreateWindowExW(0x10000, SettingsClassName, "World clocks - Settings",
@@ -692,14 +711,16 @@ internal static unsafe class Program
         SendMessageW(Control(233), 0x14E, (nuint)Array.IndexOf(WidgetTheme.Names, settings.Theme), 0);
         AddControl("BUTTON", "Always on top", 223, 20, 546, 220, 26, 3);
         SendMessageW(Control(223), 0xF1, settings.AlwaysOnTop ? 1u : 0u, 0);
+        AddControl("BUTTON", "Run at startup", 224, 260, 546, 220, 26, 3);
+        SendMessageW(Control(224), 0xF1, settings.RunAtStartup ? 1u : 0u, 0);
         AddControl("STATIC", "Font sizes (DPI-scaled pixels)", 240, 20, 512, 250, 22);
         AddFontSize("Time", 241, 242, 280, settings.TimeFontSize, [14, 18, 23, 28, 36, 48, 60, 72]);
         AddFontSize("Places", 243, 244, 440, settings.PlaceFontSize, [8, 10, 13, 16, 20, 24, 32, 48]);
         AddFontSize("Details", 245, 246, 600, settings.DetailsFontSize, [8, 10, 12, 14, 18, 24, 32]);
         AddControl("STATIC", "Sizes: Time 10-72 | Places 8-48 | Details 8-32", 247,
-            260, 548, 480, 22);
-        AddControl("BUTTON", "Save", 1, 544, 580, 92, 32, 1);
-        AddControl("BUTTON", "Cancel", 2, 648, 580, 92, 32);
+            260, 572, 480, 22);
+        AddControl("BUTTON", "Save", 1, 544, 604, 92, 32, 1);
+        AddControl("BUTTON", "Cancel", 2, 648, 604, 92, 32);
         RefreshPlaces(0);
         FilterZones();
         EnableWindow(window, false);
@@ -783,6 +804,7 @@ internal static unsafe class Program
                 PlaceFontSize = ReadFontSize(244, "places"),
                 DetailsFontSize = ReadFontSize(246, "details"),
                 AlwaysOnTop = SendMessageW(Control(223), 0xF0, 0, 0) == 1,
+                RunAtStartup = SendMessageW(Control(224), 0xF0, 0, 0) == 1,
                 X = bounds.Left, Y = bounds.Top,
                 Width = (bounds.Right - bounds.Left) * 96.0 / dpi,
                 Height = (bounds.Bottom - bounds.Top) * 96.0 / dpi
@@ -803,7 +825,18 @@ internal static unsafe class Program
             next.Height = height * 96.0 / dpi;
             next.X = x;
             next.Y = y;
-            next.Save();
+            bool previousStartup = settings.RunAtStartup;
+            try
+            {
+                ApplyStartup(next.RunAtStartup);
+                next.Save();
+            }
+            catch
+            {
+                try { ApplyStartup(previousStartup); }
+                catch { }
+                throw;
+            }
             settings = next;
             theme = WidgetTheme.For(settings.Theme);
             preserveUnreadableSettings = false;
@@ -844,7 +877,8 @@ internal static unsafe class Program
         try
         {
             if (message == WM_CTLCOLORSTATIC ||
-                (message == WM_CTLCOLORBTN && GetDlgCtrlID(lParam) == 223))
+                (message == WM_CTLCOLORBTN &&
+                    (GetDlgCtrlID(lParam) == 223 || GetDlgCtrlID(lParam) == 224)))
             {
                 nint dc = (nint)wParam;
                 SetBkMode(dc, 1);

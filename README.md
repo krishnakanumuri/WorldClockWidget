@@ -44,6 +44,11 @@ shown separately. Windows supplies daylight-saving rules; no online lookup is
 performed. Windows lists time zones, not every city in the world: use a custom
 place name for cities sharing a zone.
 
+Enable **Run at startup** to register the widget for the current Windows user.
+The setting uses the per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+registry key and does not require administrator rights. **Save** adds or removes
+the entry; **Cancel** leaves it unchanged.
+
 Position and size are saved immediately when you finish dragging or resizing
 (not on every mouse movement), and again on normal exit. The next launch
 restores the last saved position and size, clamped to the available monitor
@@ -127,7 +132,7 @@ number, which identifies a build but is not a product version. Actions artifacts
 are subject to repository retention settings.
 
 To publish a release, increment the stable `major.minor.patch` value in
-`VERSION` and merge it to `main`. The initial version is `0.1.0`. After both
+`VERSION` and merge it to `main`. The initial version was `0.1.0`; the current stable version is `0.2.0`. After both
 builds and self-tests pass, the workflow creates the corresponding `v`-prefixed
 tag and GitHub Release, attaching separately named managed and Native AOT EXEs
 and their build information. Versions already released or older than an

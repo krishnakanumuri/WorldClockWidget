@@ -20,6 +20,7 @@ internal sealed class WidgetSettings
     public int DetailsFontSize { get; set; } = 10;
     public string Layout { get; set; } = "Vertical";
     public string Theme { get; set; } = "Glass";
+    public bool RunAtStartup { get; set; }
 
     internal bool IsHorizontal => Layout == "Horizontal";
     internal int PrimaryLineHeight => Math.Max(TimeFontSize, PlaceFontSize) + 11;

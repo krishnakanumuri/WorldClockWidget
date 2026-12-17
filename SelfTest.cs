@@ -69,8 +69,9 @@ internal static class SelfTest
                 ?? throw new InvalidOperationException("Legacy settings returned null.");
             legacy.Validate();
             Assert(legacy.Layout == "Vertical" && legacy.TimeFontSize == 23 &&
-                legacy.PlaceFontSize == 13 && legacy.DetailsFontSize == 10 && legacy.Theme == "Glass",
-                "legacy settings retain compact glass appearance");
+                legacy.PlaceFontSize == 13 && legacy.DetailsFontSize == 10 && legacy.Theme == "Glass" &&
+                !legacy.RunAtStartup,
+                "legacy settings retain compact glass appearance and no startup registration");
 
             var zones = TimeZoneInfo.GetSystemTimeZones();
             using RegistryKey key = Registry.LocalMachine.OpenSubKey(
@@ -112,6 +113,7 @@ internal static class SelfTest
             settings.PlaceFontSize = 16;
             settings.DetailsFontSize = 12;
             settings.Layout = "Horizontal";
+            settings.RunAtStartup = true;
             string json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.WidgetSettings);
             WidgetSettings restored = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.WidgetSettings)
                 ?? throw new InvalidOperationException("Settings roundtrip returned null.");
@@ -121,8 +123,9 @@ internal static class SelfTest
                 Math.Round(restored.Width * 144 / 96) == 421 && Math.Round(restored.Height * 144 / 96) == 481,
                 "settings roundtrip preserves names, order, format, topmost, dimensions and negative monitor coordinates");
             Assert(restored.IsHorizontal && restored.TimeFontSize == 32 &&
-                restored.PlaceFontSize == 16 && restored.DetailsFontSize == 12,
-                "settings roundtrip preserves layout and individual font sizes");
+                restored.PlaceFontSize == 16 && restored.DetailsFontSize == 12 &&
+                restored.RunAtStartup,
+                "settings roundtrip preserves layout, individual font sizes and startup preference");
             Console.WriteLine($"PASS: formats, validation, all {zones.Count} Windows zones, fractional offsets, DST, dates, settings, fonts, layouts, five themes.");
             return 0;
         }
