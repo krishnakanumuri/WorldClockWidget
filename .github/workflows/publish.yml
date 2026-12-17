@@ -124,8 +124,10 @@ jobs:
               }
             }
           }
-          $draftState = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \`"$tag\`") | [.draft, .target_commitish] | @tsv")
+          $releases = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name, .draft, .target_commitish] | @tsv')
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases.' }
+          $draftState = @($releases | Where-Object { $_.StartsWith("$tag`t", [StringComparison]::Ordinal) } |
+            ForEach-Object { $_.Substring($tag.Length + 1) })
           if ($draftState.Count -gt 1) { throw "Multiple releases found for $tag." }
           if ($draftState.Count -eq 1 -and $draftState[0].StartsWith("false`t")) {
             Write-Host "Skipping ${tag}: the release is already published."
@@ -187,8 +189,10 @@ jobs:
             Copy-Item (Join-Path $directory 'build-info.txt') $infoDestination
             $assets += $infoDestination
           }
-          $draftState = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \`"$tag\`") | [.draft, .target_commitish] | @tsv")
+          $releases = @(& gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | [.tag_name, .draft, .target_commitish] | @tsv')
           if ($LASTEXITCODE -ne 0) { throw 'Could not inspect existing releases.' }
+          $draftState = @($releases | Where-Object { $_.StartsWith("$tag`t", [StringComparison]::Ordinal) } |
+            ForEach-Object { $_.Substring($tag.Length + 1) })
           if ($draftState.Count -gt 1 -or
               ($draftState.Count -eq 1 -and -not $draftState[0].StartsWith("true`t"))) {
             throw "Release $tag is not a matching draft; refusing to modify it."
