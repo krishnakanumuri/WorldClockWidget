@@ -25,7 +25,9 @@ internal static unsafe class Native
     internal const uint DT_LEFT = 0, DT_RIGHT = 2, DT_VCENTER = 4,
         DT_SINGLELINE = 0x20, DT_NOPREFIX = 0x800, DT_END_ELLIPSIS = 0x8000;
     internal const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_FRAMECHANGED = 0x20,
-        SWP_NOACTIVATE = 0x10;
+        SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+    internal const uint GW_HWNDPREV = 3;
+    internal const int GWL_EXSTYLE = -20, WS_EX_TOPMOST = 0x8;
     internal const uint LB_ADDSTRING = 0x180, LB_DELETESTRING = 0x182,
         LB_RESETCONTENT = 0x184, LB_SETCURSEL = 0x186, LB_GETCURSEL = 0x188,
         LB_SETTOPINDEX = 0x197;
@@ -186,6 +188,9 @@ internal static unsafe class Native
     [DllImport("user32")] internal static extern nint GetForegroundWindow();
     [DllImport("user32")] internal static extern nint GetShellWindow();
     [DllImport("user32")] internal static extern nint GetDesktopWindow();
+    [DllImport("user32")] internal static extern nint GetWindow(nint window, uint command);
+    [DllImport("user32", EntryPoint = "GetWindowLongPtrW")]
+    internal static extern nint GetWindowLongPtrW(nint window, int index);
     [DllImport("user32", CharSet = CharSet.Unicode)]
     internal static extern int GetClassNameW(nint window, char* name, int maximum);
     [DllImport("user32")] internal static extern uint GetWindowThreadProcessId(nint window, out uint processId);

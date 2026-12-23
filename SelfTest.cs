@@ -15,6 +15,7 @@ internal static class SelfTest
                 "notification icon data matches the 64-bit Windows structure size");
             nint clockIcon = Program.CreateClockIcon();
             Assert(Native.DestroyIcon(clockIcon) != 0, "custom clock icon can be created and released");
+            TestDesktopWindowOrder();
             DateTime sample = new(2026, 12, 17, 15, 4, 9);
             Assert(sample.ToString("HH:mm:ss", CultureInfo.InvariantCulture) == "15:04:09", "24-hour format");
             Assert(sample.ToString("hh:mm:ss tt", CultureInfo.InvariantCulture) == "03:04:09 PM", "12-hour format");
@@ -139,6 +140,43 @@ internal static class SelfTest
         {
             Console.Error.WriteLine($"FAIL: {ex}");
             return 1;
+        }
+    }
+
+    private static void TestDesktopWindowOrder()
+    {
+        nint taskbar = 0, desktop = 0, widget = 0;
+        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+        try
+        {
+            taskbar = Native.CreateWindowExW(0x80, "Static", "", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, 0, 0);
+            desktop = Native.CreateWindowExW(0x80, "Static", "", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, 0, 0);
+            widget = Native.CreateWindowExW(0x80, "Static", "", Native.WS_POPUP, 0, 0, 1, 1, 0, 0, 0, 0);
+            Assert(taskbar != 0 && desktop != 0 && widget != 0, "create desktop ordering test windows");
+            Assert(Native.SetWindowPos(desktop, taskbar, 0, 0, 0, 0, flags) != 0 &&
+                Native.SetWindowPos(widget, desktop, 0, 0, 0, 0, flags) != 0,
+                "arrange desktop ordering test windows");
+            Program.PlaceAboveDesktop(widget, desktop);
+            Assert(Native.GetWindow(desktop, Native.GW_HWNDPREV) == widget &&
+                Native.GetWindow(widget, Native.GW_HWNDPREV) == taskbar &&
+                (Native.GetWindowLongPtrW(widget, Native.GWL_EXSTYLE).ToInt64() & Native.WS_EX_TOPMOST) == 0,
+                "widget moves immediately above desktop but stays below taskbar and non-topmost");
+            Program.PlaceAboveDesktop(widget, desktop);
+            Assert(Native.GetWindow(desktop, Native.GW_HWNDPREV) == widget &&
+                Native.GetWindow(widget, Native.GW_HWNDPREV) == taskbar,
+                "repeated desktop notifications do not reorder the widget");
+
+            Assert(Native.SetWindowPos(desktop, (nint)(-1), 0, 0, 0, 0, flags) != 0,
+                "make test desktop topmost");
+            Program.PlaceAboveDesktop(widget, desktop);
+            Assert((Native.GetWindowLongPtrW(widget, Native.GWL_EXSTYLE).ToInt64() & Native.WS_EX_TOPMOST) == 0,
+                "topmost desktop does not promote a non-topmost widget");
+        }
+        finally
+        {
+            if (widget != 0) Native.DestroyWindow(widget);
+            if (desktop != 0) Native.DestroyWindow(desktop);
+            if (taskbar != 0) Native.DestroyWindow(taskbar);
         }
     }
 

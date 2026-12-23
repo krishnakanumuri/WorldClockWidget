@@ -464,14 +464,27 @@ internal static unsafe class Program
             !IsShellDesktop(desktop) || IsWindowVisible(window) == 0 || IsIconic(window) != 0)
             return;
 
-        // Show Desktop raises Explorer over tool windows without minimizing them.
-        // Crossing the topmost band repairs the shell's stacking without taking focus.
-        if (SetWindowPos(window, (nint)(-1), 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0)
+        PlaceAboveDesktop(window, desktop);
+    }
+
+    internal static void PlaceAboveDesktop(nint widget, nint desktop)
+    {
+        nint previous = GetWindow(desktop, GW_HWNDPREV);
+        for (nint current = previous; current != 0; current = GetWindow(current, GW_HWNDPREV))
+            if (current == widget) return;
+
+        bool widgetTopmost = (GetWindowLongPtrW(widget, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
+        bool desktopTopmost = (GetWindowLongPtrW(desktop, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
+        if (desktopTopmost && !widgetTopmost) return;
+
+        // Stay in the existing band instead of promoting the widget over other windows.
+        nint insertAfter = previous;
+        if (!widgetTopmost && previous != 0 &&
+            (GetWindowLongPtrW(previous, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0)
+            insertAfter = (nint)(-2); // Top of the non-topmost band.
+        if (SetWindowPos(widget, insertAfter, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) == 0)
             throw new InvalidOperationException("Could not keep the widget above the desktop.");
-        if (!settings.AlwaysOnTop && SetWindowPos(window, (nint)(-2), 0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0)
-            throw new InvalidOperationException("Could not restore the widget's normal window order.");
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]

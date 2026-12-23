@@ -60,7 +60,9 @@ Enable **Keep visible when using Show Desktop** to keep the widget above the
 desktop when pressing **Win+D** or using Windows' Show Desktop action. This does
 not enable **Always on top** or take focus away from the desktop. **Hide to tray**
 still hides it explicitly. The preference applies on **Save**, is remembered
-after restart, and is off for existing settings files.
+after restart, and is off for existing settings files. The widget stays in its
+existing window-order band; if Windows places the desktop in the topmost band,
+a non-topmost widget may remain behind it.
 
 Position and size are saved immediately when you finish dragging or resizing
 (not on every mouse movement), and again on normal exit. The next launch
