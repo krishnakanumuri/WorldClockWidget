@@ -21,6 +21,7 @@ internal sealed class WidgetSettings
     public string Layout { get; set; } = "Vertical";
     public string Theme { get; set; } = "Glass";
     public bool RunAtStartup { get; set; }
+    public bool KeepVisibleOnShowDesktop { get; set; }
 
     internal bool IsHorizontal => Layout == "Horizontal";
     internal int PrimaryLineHeight => Math.Max(TimeFontSize, PlaceFontSize) + 11;

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -10,6 +11,10 @@ internal static class SelfTest
     {
         try
         {
+            Assert(Marshal.SizeOf<Native.NotifyIconData>() == 976,
+                "notification icon data matches the 64-bit Windows structure size");
+            nint clockIcon = Program.CreateClockIcon();
+            Assert(Native.DestroyIcon(clockIcon) != 0, "custom clock icon can be created and released");
             DateTime sample = new(2026, 12, 17, 15, 4, 9);
             Assert(sample.ToString("HH:mm:ss", CultureInfo.InvariantCulture) == "15:04:09", "24-hour format");
             Assert(sample.ToString("hh:mm:ss tt", CultureInfo.InvariantCulture) == "03:04:09 PM", "12-hour format");
@@ -70,8 +75,8 @@ internal static class SelfTest
             legacy.Validate();
             Assert(legacy.Layout == "Vertical" && legacy.TimeFontSize == 23 &&
                 legacy.PlaceFontSize == 13 && legacy.DetailsFontSize == 10 && legacy.Theme == "Glass" &&
-                !legacy.RunAtStartup,
-                "legacy settings retain compact glass appearance and no startup registration");
+                !legacy.RunAtStartup && !legacy.KeepVisibleOnShowDesktop,
+                "legacy settings retain compact glass appearance and default minimize behavior");
 
             var zones = TimeZoneInfo.GetSystemTimeZones();
             using RegistryKey key = Registry.LocalMachine.OpenSubKey(
@@ -114,6 +119,7 @@ internal static class SelfTest
             settings.DetailsFontSize = 12;
             settings.Layout = "Horizontal";
             settings.RunAtStartup = true;
+            settings.KeepVisibleOnShowDesktop = true;
             string json = JsonSerializer.Serialize(settings, SettingsJsonContext.Default.WidgetSettings);
             WidgetSettings restored = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.WidgetSettings)
                 ?? throw new InvalidOperationException("Settings roundtrip returned null.");
@@ -124,8 +130,8 @@ internal static class SelfTest
                 "settings roundtrip preserves names, order, format, topmost, dimensions and negative monitor coordinates");
             Assert(restored.IsHorizontal && restored.TimeFontSize == 32 &&
                 restored.PlaceFontSize == 16 && restored.DetailsFontSize == 12 &&
-                restored.RunAtStartup,
-                "settings roundtrip preserves layout, individual font sizes and startup preference");
+                restored.RunAtStartup && restored.KeepVisibleOnShowDesktop,
+                "settings roundtrip preserves layout, font sizes, startup and Show Desktop preferences");
             Console.WriteLine($"PASS: formats, validation, all {zones.Count} Windows zones, fractional offsets, DST, dates, settings, fonts, layouts, five themes.");
             return 0;
         }

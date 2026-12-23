@@ -12,6 +12,9 @@ internal static unsafe class Program
 {
     private const string ClassName = "WindowsTimeWidget.NativeClock";
     private const string SettingsClassName = "WindowsTimeWidget.Settings";
+    private const uint TrayCallbackMessage = WM_APP + 1;
+    private const uint DesktopForegroundMessage = WM_APP + 2;
+    private const uint TrayIconId = 1;
     private static WidgetTheme theme = WidgetTheme.For("Glass");
     private static nint window, settingsWindow, instance, backgroundBrush, dividerBrush;
     private static nint normalFont, timeFont, smallFont, headingFont, chromeFont, settingsFont;
@@ -23,6 +26,10 @@ internal static unsafe class Program
     private static DateTime measuredDate;
     private static bool suspended;
     private static bool glass;
+    private static bool trayIconAdded;
+    private static nint clockIcon;
+    private static nint desktopForegroundHook, desktopReorderHook;
+    private static uint taskbarCreatedMessage;
     private const int HeaderHeight = 48, FooterHeight = 24;
 
     [STAThread]
@@ -53,6 +60,10 @@ internal static unsafe class Program
             ResolveZones();
             theme = WidgetTheme.For(settings.Theme);
             instance = GetModuleHandleW(null);
+            clockIcon = CreateClockIcon();
+            taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
+            if (taskbarCreatedMessage == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Register TaskbarCreated message");
             Register(ClassName, (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&WindowProc, 0);
             Register(SettingsClassName, (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&SettingsProc,
                 (nint)6);
@@ -91,6 +102,9 @@ internal static unsafe class Program
             LayoutMain();
             ApplyGlass();
             ApplyTopmost();
+            AddTrayIcon();
+            desktopForegroundHook = ListenForDesktopEvent(EVENT_SYSTEM_FOREGROUND);
+            desktopReorderHook = ListenForDesktopEvent(EVENT_OBJECT_REORDER);
             ShowWindow(window, 5);
             ArmTimer();
 
@@ -113,6 +127,10 @@ internal static unsafe class Program
         }
         finally
         {
+            if (desktopForegroundHook != 0) UnhookWinEvent(desktopForegroundHook);
+            if (desktopReorderHook != 0) UnhookWinEvent(desktopReorderHook);
+            RemoveTrayIcon();
+            if (clockIcon != 0) DestroyIcon(clockIcon);
             DeleteFonts();
             if (settingsFont != 0) DeleteObject(settingsFont);
             if (backgroundBrush != 0) DeleteObject(backgroundBrush);
@@ -154,11 +172,75 @@ internal static unsafe class Program
         WindowClass wc = new()
         {
             Style = 8, Procedure = procedure, Instance = instance,
-            Cursor = LoadCursorW(0, (nint)32512), Icon = LoadIconW(0, (nint)32512),
+            Cursor = LoadCursorW(0, (nint)32512), Icon = clockIcon,
             Background = background, ClassName = name
         };
         if (RegisterClassW(ref wc) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Register window class");
+    }
+
+    internal static nint CreateClockIcon()
+    {
+        const int size = 32, samples = 4;
+        Span<uint> pixels = stackalloc uint[size * size];
+        Span<byte> mask = stackalloc byte[size * size / 8];
+        mask.Fill(0xFF);
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            int alpha = 0, red = 0, green = 0, blue = 0;
+            for (int sy = 0; sy < samples; sy++)
+            for (int sx = 0; sx < samples; sx++)
+            {
+                double dx = (x + (sx + 0.5) / samples) * 2 / size - 1;
+                double dy = (y + (sy + 0.5) / samples) * 2 / size - 1;
+                double radius = dx * dx + dy * dy;
+                if (radius > 0.92 * 0.92) continue;
+                uint color = radius > 0.75 * 0.75 ? 0x38BDF8u : 0x0F172Au;
+                if (OnHand(dx, dy, 0, -0.50) || OnHand(dx, dy, 0.34, 0))
+                    color = 0xFFFFFF;
+                alpha += 255;
+                red += (int)(color >> 16);
+                green += (int)((color >> 8) & 255);
+                blue += (int)(color & 255);
+            }
+            const int count = samples * samples;
+            int index = y * size + x;
+            pixels[index] = (uint)((alpha / count << 24) | (red / count << 16) |
+                (green / count << 8) | blue / count);
+            if (alpha != 0) mask[index / 8] &= (byte)~(0x80 >> (x % 8));
+        }
+        BitmapInfo bitmapInfo = new()
+        {
+            Size = (uint)sizeof(BitmapInfo), Width = size, Height = -size, Planes = 1, BitCount = 32
+        };
+        nint colorBitmap = CreateDIBSection(0, ref bitmapInfo, 0, out nint bits, 0, 0);
+        CheckHandle(colorBitmap, "Create clock icon bitmap");
+        nint maskBitmap = 0;
+        try
+        {
+            // A top-down 32-bit DIB preserves premultiplied alpha on light and dark trays.
+            pixels.CopyTo(new Span<uint>((void*)bits, pixels.Length));
+            fixed (byte* andBits = mask)
+                maskBitmap = CreateBitmap(size, size, 1, 1, andBits);
+            CheckHandle(maskBitmap, "Create clock icon mask");
+            IconInfo iconInfo = new() { IsIcon = 1, Color = colorBitmap, Mask = maskBitmap };
+            nint icon = CreateIconIndirect(ref iconInfo);
+            CheckHandle(icon, "Create clock icon");
+            return icon;
+        }
+        finally
+        {
+            if (maskBitmap != 0) DeleteObject(maskBitmap);
+            DeleteObject(colorBitmap);
+        }
+
+        static bool OnHand(double x, double y, double endX, double endY)
+        {
+            double position = Math.Clamp((x * endX + y * endY) / (endX * endX + endY * endY), 0, 1);
+            double dx = x - position * endX, dy = y - position * endY;
+            return dx * dx + dy * dy <= 0.075 * 0.075;
+        }
     }
 
     private static void ResolveZones() =>
@@ -314,7 +396,7 @@ internal static unsafe class Program
     private static void ArmTimer()
     {
         KillTimer(window, 1);
-        if (suspended || IsIconic(window) != 0) return;
+        if (suspended || IsIconic(window) != 0 || IsWindowVisible(window) == 0) return;
         uint delay = (uint)(1000 - DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond % 1000);
         if (measuredDate != DateTime.Now.Date)
         {
@@ -336,6 +418,61 @@ internal static unsafe class Program
 
     private static void ApplyTopmost() => SetWindowPos(window, settings.AlwaysOnTop ? (nint)(-1) : (nint)(-2),
         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    private static nint ListenForDesktopEvent(uint eventId)
+    {
+        nint hook = SetWinEventHook(eventId, eventId, 0,
+            (nint)(delegate* unmanaged[Stdcall]<nint, uint, nint, int, int, uint, uint, void>)&DesktopEventProc,
+            0, 0, WINEVENT_SKIPOWNPROCESS);
+        if (hook == 0)
+            throw new InvalidOperationException("Could not listen for Show Desktop changes.");
+        return hook;
+    }
+
+    private static bool IsShellDesktop(nint hwnd)
+    {
+        nint shell = GetShellWindow();
+        if (hwnd == 0 || shell == 0) return false;
+        if (hwnd == shell) return true;
+        Span<char> name = stackalloc char[32];
+        int length;
+        fixed (char* pointer = name)
+            length = GetClassNameW(hwnd, pointer, name.Length);
+        if (!name[..length].SequenceEqual("WorkerW")) return false;
+        GetWindowThreadProcessId(hwnd, out uint process);
+        GetWindowThreadProcessId(shell, out uint shellProcess);
+        return process != 0 && process == shellProcess;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static void DesktopEventProc(nint hook, uint eventId, nint hwnd,
+        int objectId, int childId, uint threadId, uint timestamp)
+    {
+        if (!settings.KeepVisibleOnShowDesktop) return;
+        if (eventId == EVENT_OBJECT_REORDER)
+        {
+            if (hwnd != GetDesktopWindow() || objectId != OBJID_CLIENT || childId != 0) return;
+            hwnd = GetForegroundWindow();
+        }
+        if (IsShellDesktop(hwnd))
+            PostMessageW(window, DesktopForegroundMessage, 0, hwnd);
+    }
+
+    private static void KeepVisibleAboveDesktop(nint desktop)
+    {
+        if (!settings.KeepVisibleOnShowDesktop || GetForegroundWindow() != desktop ||
+            !IsShellDesktop(desktop) || IsWindowVisible(window) == 0 || IsIconic(window) != 0)
+            return;
+
+        // Show Desktop raises Explorer over tool windows without minimizing them.
+        // Crossing the topmost band repairs the shell's stacking without taking focus.
+        if (SetWindowPos(window, (nint)(-1), 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0)
+            throw new InvalidOperationException("Could not keep the widget above the desktop.");
+        if (!settings.AlwaysOnTop && SetWindowPos(window, (nint)(-2), 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) == 0)
+            throw new InvalidOperationException("Could not restore the widget's normal window order.");
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam)
@@ -386,6 +523,18 @@ internal static unsafe class Program
                     return 0;
                 case WM_SIZE:
                     if (hwnd == window) { LayoutMain(); ArmTimer(); }
+                    return 0;
+                case DesktopForegroundMessage:
+                    KeepVisibleAboveDesktop(lParam);
+                    return 0;
+                case TrayCallbackMessage:
+                    switch ((uint)lParam)
+                    {
+                        case 0x0202: ShowWidget(); break;
+                        case 0x0203: ShowWidget(); break;
+                        case 0x0205:
+                        case WM_CONTEXTMENU: ContextMenu(fromTray: true); break;
+                    }
                     return 0;
                 case WM_TIMECHANGE:
                 case WM_SETTINGCHANGE:
@@ -450,8 +599,14 @@ internal static unsafe class Program
                     return 0;
                 case WM_DESTROY:
                     KillTimer(hwnd, 1);
+                    RemoveTrayIcon();
                     PostQuitMessage(0);
                     return 0;
+            }
+            if (message == taskbarCreatedMessage && taskbarCreatedMessage != 0)
+            {
+                AddTrayIcon();
+                return 0;
             }
             return DefWindowProcW(hwnd, message, wParam, lParam);
         }
@@ -493,19 +648,30 @@ internal static unsafe class Program
         RefreshClocks();
     }
 
-    private static void ContextMenu()
+    private static void ContextMenu(bool fromTray = false)
     {
         nint menu = CreatePopupMenu();
         CheckHandle(menu, "Create context menu");
         try
         {
+            if (fromTray)
+            {
+                AppendMenuW(menu, 0, 4, "Show widget");
+                AppendMenuW(menu, 0x800, 0, "");
+            }
             AppendMenuW(menu, 0, 1, "Settings...");
             AppendMenuW(menu, settings.AlwaysOnTop ? 8u : 0, 2, "Always on top");
             AppendMenuW(menu, 0x800, 0, "");
+            if (!fromTray)
+            {
+                AppendMenuW(menu, 0, 5, "Hide to tray");
+                AppendMenuW(menu, 0x800, 0, "");
+            }
             AppendMenuW(menu, 0, 3, "Exit");
             GetCursorPos(out Point point);
             SetForegroundWindow(window);
             int command = TrackPopupMenu(menu, 0x100 | 2, point.X, point.Y, 0, window, 0);
+            PostMessageW(window, WM_NULL, 0, 0);
             if (command == 1) OpenSettings();
             else if (command == 2)
             {
@@ -525,8 +691,60 @@ internal static unsafe class Program
                 }
             }
             else if (command == 3) SendMessageW(window, WM_CLOSE, 0, 0);
+            else if (command == 4) ShowWidget();
+            else if (command == 5) HideToTray();
         }
         finally { DestroyMenu(menu); }
+    }
+
+    private static void AddTrayIcon()
+    {
+        NotifyIconData data = new()
+        {
+            Size = (uint)sizeof(NotifyIconData),
+            Window = window,
+            Id = TrayIconId,
+            Flags = 1 | 2 | 4,
+            CallbackMessage = TrayCallbackMessage,
+            Icon = clockIcon
+        };
+        char* tip = data.Tip;
+        "Windows Time Widget".AsSpan().CopyTo(new Span<char>(tip, 128));
+        if (!Shell_NotifyIconW(0, ref data))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Add notification-area icon");
+        trayIconAdded = true;
+    }
+
+    private static void RemoveTrayIcon()
+    {
+        if (!trayIconAdded) return;
+        NotifyIconData data = new()
+        {
+            Size = (uint)sizeof(NotifyIconData),
+            Window = window,
+            Id = TrayIconId
+        };
+        Shell_NotifyIconW(2, ref data);
+        trayIconAdded = false;
+    }
+
+    private static void ShowWidget()
+    {
+        ShowWindow(window, 9);
+        SetForegroundWindow(window);
+        ArmTimer();
+        RefreshClocks();
+    }
+
+    private static void HideToTray()
+    {
+        if (settingsWindow != 0)
+        {
+            SetForegroundWindow(settingsWindow);
+            return;
+        }
+        KillTimer(window, 1);
+        ShowWindow(window, 0);
     }
 
     private static void Text(nint dc, ReadOnlySpan<char> text, nint font, uint color, Rect rect, uint align = DT_LEFT)
@@ -657,6 +875,8 @@ internal static unsafe class Program
 
     private static void OpenSettings()
     {
+        if (IsIconic(window) != 0 || IsWindowVisible(window) == 0)
+            ShowWidget();
         if (settingsWindow != 0) { SetForegroundWindow(settingsWindow); return; }
         draft = [.. settings.Places];
         allZones = TimeZoneInfo.GetSystemTimeZones().ToArray();
@@ -665,7 +885,7 @@ internal static unsafe class Program
         settingsDpi = (int)GetDpiForWindow(window);
         settingsFont = Font(14, 400, settingsDpi);
         const uint style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-        Rect size = new(0, 0, D(760), D(656));
+        Rect size = new(0, 0, D(760), D(672));
         AdjustWindowRectExForDpi(ref size, style, 0, 0x10000, (uint)settingsDpi);
         int width = size.Right - size.Left, height = size.Bottom - size.Top;
         settingsWindow = CreateWindowExW(0x10000, SettingsClassName, "World clocks - Settings",
@@ -709,18 +929,20 @@ internal static unsafe class Program
         foreach (string name in WidgetTheme.Names)
             SendText(Control(233), 0x143, 0, name);
         SendMessageW(Control(233), 0x14E, (nuint)Array.IndexOf(WidgetTheme.Names, settings.Theme), 0);
-        AddControl("BUTTON", "Always on top", 223, 20, 546, 220, 26, 3);
-        SendMessageW(Control(223), 0xF1, settings.AlwaysOnTop ? 1u : 0u, 0);
-        AddControl("BUTTON", "Run at startup", 224, 260, 546, 220, 26, 3);
-        SendMessageW(Control(224), 0xF1, settings.RunAtStartup ? 1u : 0u, 0);
         AddControl("STATIC", "Font sizes (DPI-scaled pixels)", 240, 20, 512, 250, 22);
         AddFontSize("Time", 241, 242, 280, settings.TimeFontSize, [14, 18, 23, 28, 36, 48, 60, 72]);
         AddFontSize("Places", 243, 244, 440, settings.PlaceFontSize, [8, 10, 13, 16, 20, 24, 32, 48]);
         AddFontSize("Details", 245, 246, 600, settings.DetailsFontSize, [8, 10, 12, 14, 18, 24, 32]);
         AddControl("STATIC", "Sizes: Time 10-72 | Places 8-48 | Details 8-32", 247,
-            260, 572, 480, 22);
-        AddControl("BUTTON", "Save", 1, 544, 604, 92, 32, 1);
-        AddControl("BUTTON", "Cancel", 2, 648, 604, 92, 32);
+            20, 546, 720, 22);
+        AddControl("BUTTON", "Always on top", 223, 20, 580, 160, 26, 3);
+        SendMessageW(Control(223), 0xF1, settings.AlwaysOnTop ? 1u : 0u, 0);
+        AddControl("BUTTON", "Run at startup", 224, 200, 580, 160, 26, 3);
+        SendMessageW(Control(224), 0xF1, settings.RunAtStartup ? 1u : 0u, 0);
+        AddControl("BUTTON", "Keep visible when using Show Desktop", 225, 380, 580, 360, 26, 3);
+        SendMessageW(Control(225), 0xF1, settings.KeepVisibleOnShowDesktop ? 1u : 0u, 0);
+        AddControl("BUTTON", "Save", 1, 544, 624, 92, 32, 1);
+        AddControl("BUTTON", "Cancel", 2, 648, 624, 92, 32);
         RefreshPlaces(0);
         FilterZones();
         EnableWindow(window, false);
@@ -805,6 +1027,7 @@ internal static unsafe class Program
                 DetailsFontSize = ReadFontSize(246, "details"),
                 AlwaysOnTop = SendMessageW(Control(223), 0xF0, 0, 0) == 1,
                 RunAtStartup = SendMessageW(Control(224), 0xF0, 0, 0) == 1,
+                KeepVisibleOnShowDesktop = SendMessageW(Control(225), 0xF0, 0, 0) == 1,
                 X = bounds.Left, Y = bounds.Top,
                 Width = (bounds.Right - bounds.Left) * 96.0 / dpi,
                 Height = (bounds.Bottom - bounds.Top) * 96.0 / dpi
@@ -878,7 +1101,7 @@ internal static unsafe class Program
         {
             if (message == WM_CTLCOLORSTATIC ||
                 (message == WM_CTLCOLORBTN &&
-                    (GetDlgCtrlID(lParam) == 223 || GetDlgCtrlID(lParam) == 224)))
+                    (GetDlgCtrlID(lParam) is 223 or 224 or 225)))
             {
                 nint dc = (nint)wParam;
                 SetBkMode(dc, 1);

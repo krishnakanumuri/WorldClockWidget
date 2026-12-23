@@ -10,9 +10,13 @@ internal static unsafe class Native
         WM_KEYDOWN = 0x100, WM_LBUTTONDOWN = 0x201, WM_LBUTTONDBLCLK = 0x203,
         WM_MOUSEWHEEL = 0x20A, WM_CONTEXTMENU = 0x7B, WM_DPICHANGED = 0x2E0,
         WM_POWERBROADCAST = 0x218;
-    internal const uint WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84,
+    internal const uint WM_NULL = 0, WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84,
         WM_NCPAINT = 0x85, WM_NCACTIVATE = 0x86,
         WM_GETMINMAXINFO = 0x24, WM_DRAWITEM = 0x2B, WM_EXITSIZEMOVE = 0x232;
+    internal const uint WM_APP = 0x8000;
+    internal const uint EVENT_SYSTEM_FOREGROUND = 3, EVENT_OBJECT_REORDER = 0x8004,
+        WINEVENT_SKIPOWNPROCESS = 2;
+    internal const int OBJID_CLIENT = -4;
     internal const uint WM_CTLCOLORBTN = 0x135, WM_CTLCOLORSTATIC = 0x138;
     internal const uint WS_POPUP = 0x80000000, WS_VISIBLE = 0x10000000,
         WS_CHILD = 0x40000000, WS_TABSTOP = 0x10000, WS_BORDER = 0x800000,
@@ -97,6 +101,39 @@ internal static unsafe class Native
         internal Rect Bounds;
         internal nuint Data;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BitmapInfo
+    {
+        internal uint Size;
+        internal int Width, Height;
+        internal ushort Planes, BitCount;
+        internal uint Compression, ImageSize;
+        internal int XPixelsPerMeter, YPixelsPerMeter;
+        internal uint ColorsUsed, ColorsImportant;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct IconInfo
+    {
+        internal int IsIcon;
+        internal uint XHotspot, YHotspot;
+        internal nint Mask, Color;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    internal struct NotifyIconData
+    {
+        internal uint Size;
+        internal nint Window;
+        internal uint Id, Flags, CallbackMessage;
+        internal nint Icon;
+        internal fixed char Tip[128];
+        internal uint State, StateMask;
+        internal fixed char Info[256];
+        internal uint TimeoutOrVersion;
+        internal fixed char InfoTitle[64];
+        internal uint InfoFlags;
+        internal Guid GuidItem;
+        internal nint BalloonIcon;
+    }
 
     [DllImport("kernel32", CharSet = CharSet.Unicode)] internal static extern nint GetModuleHandleW(string? name);
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern ushort RegisterClassW(ref WindowClass value);
@@ -107,6 +144,9 @@ internal static unsafe class Native
     [DllImport("user32")] internal static extern nint DispatchMessageW(ref Message message);
     [DllImport("user32")] internal static extern int IsDialogMessageW(nint window, ref Message message);
     [DllImport("user32")] internal static extern void PostQuitMessage(int exitCode);
+    [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern uint RegisterWindowMessageW(string message);
+    [DllImport("user32")] internal static extern int PostMessageW(nint window, uint message, nuint wParam, nint lParam);
     [DllImport("user32")] internal static extern int DestroyWindow(nint window);
     [DllImport("user32")] internal static extern int ShowWindow(nint window, int command);
     [DllImport("user32")] internal static extern int SetForegroundWindow(nint window);
@@ -130,7 +170,9 @@ internal static unsafe class Native
     [DllImport("user32")] internal static extern int FillRect(nint dc, ref Rect rect, nint brush);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int DrawTextW(nint dc, char* text, int length, ref Rect rect, uint format);
     [DllImport("user32")] internal static extern nint LoadCursorW(nint instance, nint name);
-    [DllImport("user32")] internal static extern nint LoadIconW(nint instance, nint name);
+    [DllImport("user32", SetLastError = true)]
+    internal static extern nint CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32")] internal static extern int DestroyIcon(nint icon);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int MessageBoxW(nint parent, string text, string title, uint type);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int SetWindowTextW(nint window, string text);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int GetWindowTextW(nint window, char* text, int max);
@@ -141,6 +183,16 @@ internal static unsafe class Native
     [DllImport("user32")] internal static extern int ReleaseCapture();
     [DllImport("user32")] internal static extern int IsIconic(nint window);
     [DllImport("user32")] internal static extern int IsWindowVisible(nint window);
+    [DllImport("user32")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32")] internal static extern nint GetShellWindow();
+    [DllImport("user32")] internal static extern nint GetDesktopWindow();
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    internal static extern int GetClassNameW(nint window, char* name, int maximum);
+    [DllImport("user32")] internal static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+    [DllImport("user32")]
+    internal static extern nint SetWinEventHook(uint eventMin, uint eventMax, nint module,
+        nint callback, uint processId, uint threadId, uint flags);
+    [DllImport("user32")] internal static extern int UnhookWinEvent(nint hook);
     [DllImport("user32")] internal static extern int GetCursorPos(out Point point);
     [DllImport("user32")] internal static extern nint CreatePopupMenu();
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int AppendMenuW(nint menu, uint flags, nuint id, string text);
@@ -152,6 +204,11 @@ internal static unsafe class Native
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int GetMonitorInfoW(nint monitor, ref MonitorInfo info);
     [DllImport("user32")] internal static extern int AdjustWindowRectExForDpi(ref Rect rect, uint style, int menu, uint exStyle, uint dpi);
     [DllImport("gdi32")] internal static extern nint CreateSolidBrush(uint color);
+    [DllImport("gdi32", SetLastError = true)]
+    internal static extern nint CreateDIBSection(nint dc, ref BitmapInfo info, uint usage,
+        out nint bits, nint section, uint offset);
+    [DllImport("gdi32", SetLastError = true)]
+    internal static extern nint CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, byte* bits);
     [DllImport("gdi32", CharSet = CharSet.Unicode)] internal static extern nint CreateFontW(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeout, uint charset, uint precision, uint clipPrecision, uint quality, uint pitch, string face);
     [DllImport("gdi32")] internal static extern int DeleteObject(nint value);
     [DllImport("gdi32")] internal static extern nint SelectObject(nint dc, nint value);
@@ -169,4 +226,7 @@ internal static unsafe class Native
     [DllImport("gdi32")] internal static extern int IntersectClipRect(nint dc, int left, int top, int right, int bottom);
     [DllImport("dwmapi")] internal static extern int DwmSetWindowAttribute(nint window, uint attribute, ref int value, uint size);
     [DllImport("dwmapi")] internal static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
+    [DllImport("shell32", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool Shell_NotifyIconW(uint message, ref NotifyIconData data);
 }

@@ -7,9 +7,13 @@ third-party packages.
 ## Use
 
 Run `publish-compact\WindowsTimeWidget.exe`. Drag the widget to move it; drag its edges
-or corners to resize it. The compact window has no taskbar button.
-Click **...**, double-click the widget, or right-click for the context menu.
-Close with **X**, **Alt+F4**, or **Exit** in the context menu.
+or corners to resize it. The compact window has no taskbar button and adds a
+blue clock icon to the Windows notification area. Right-click the widget for its
+context menu, or right-click the tray icon for **Show widget**, **Settings**, and
+**Exit**.
+Choose **Hide to tray** from the widget's context menu to keep it running out of
+the way. Clicking the tray icon shows the widget again. Close with **X**,
+**Alt+F4**, or **Exit** in the context menu.
 
 Settings lists **every time zone installed in Windows**, including its standard
 Windows display name. Search by city, display name, or Windows time zone ID.
@@ -30,6 +34,9 @@ if a long name or time format is ellipsized. The title and action buttons retain
 their compact size. Font sizes and layout apply on **Save** and persist across
 restarts; **Cancel** leaves them unchanged. Existing settings keep the original
 vertical layout and font sizes.
+The size-limits note appears directly below the font selectors, followed by a
+single row of **Always on top**, **Run at startup**, and
+**Keep visible when using Show Desktop** checkboxes.
 
 **Theme** offers exactly five presets: **Glass**, **Midnight**, **Ocean**,
 **Forest**, and **Light**. Each sets the background, clock, place-name,
@@ -48,6 +55,12 @@ Enable **Run at startup** to register the widget for the current Windows user.
 The setting uses the per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 registry key and does not require administrator rights. **Save** adds or removes
 the entry; **Cancel** leaves it unchanged.
+
+Enable **Keep visible when using Show Desktop** to keep the widget above the
+desktop when pressing **Win+D** or using Windows' Show Desktop action. This does
+not enable **Always on top** or take focus away from the desktop. **Hide to tray**
+still hides it explicitly. The preference applies on **Save**, is remembered
+after restart, and is off for existing settings files.
 
 Position and size are saved immediately when you finish dragging or resizing
 (not on every mouse movement), and again on normal exit. The next launch
@@ -75,8 +88,8 @@ so delays do not accumulate. It does not busy-wait, create background polling
 threads, request high-resolution system timers, or access the network.
 Only visible clock rows are formatted. Formatting uses stack buffers, and
 horizontal text measurements are cached until settings, DPI, or the date changes.
-Native drawing resources are released. Timers stop while minimized or
-suspended; resume uses the current system clock.
+Native drawing resources are released. Timers stop while minimized, hidden to
+the tray, or suspended; showing the widget refreshes it from the current clock.
 
 **Zero CPU use is not possible while updating a display.** Expect brief work
 once per second. Memory includes either the small Native AOT runtime or, for a
@@ -116,7 +129,7 @@ if ($process.ExitCode -ne 0) { throw 'World clock checks failed' }
 Checks cover 12/24-hour formatting, invalid settings, complete Windows time zone
 enumeration, half/quarter-hour offsets, DST transitions, date rollover, font-size
 validation, legacy-settings compatibility, all five themes, and layout/settings serialization.
-They do not modify saved settings.
+They also check native clock-icon creation and cleanup, without modifying saved settings.
 
 ## GitHub Actions artifacts and releases
 
